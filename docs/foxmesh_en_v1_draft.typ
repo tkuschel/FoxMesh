@@ -2,6 +2,7 @@
 // FoxMesh Protocol v1.0-DRAFT — Official Technical Reference Manual (English)
 // Maintainer: OE3TKT, Tom
 // ============================================================================
+#import "@preview/cetz:0.4.0"
 
 #let brand-orange = rgb("#ff5500")
 #let brand-dark   = rgb("#1a1a1a")
@@ -182,6 +183,97 @@
 
 FoxMesh is a lightweight, low-power LoRa mesh protocol engineered for *Amateur Radio Direction Finding (ARDF)* competitions. It combines human-readable amateur radio callsign identification with strictly 32-bit word-aligned binary payloads optimized for zero-copy execution on ESP32 microcontrollers.
 
+== Protocol Layer Architecture & On-Air Encapsulation
+
+FoxMesh implements a streamlined embedded protocol stack mapped to the OSI reference model, eliminating IP/UDP overhead while preserving strict hardware isolation and multi-hop reliability.
+
+#block(breakable: false, width: 100%)[
+  #text(font: sans-font, size: 9pt, weight: "bold", fill: brand-dark)[A) On-Air LoRa Physical Frame & Layer Encapsulation (Checkpoint Example)]
+  #v(4pt)
+  #rect(width: 100%, stroke: 0.5pt + border-gray, fill: brand-gray.lighten(40%), radius: 4pt, inset: 10pt)[
+    #set text(font: sans-font, size: 7.5pt)
+    *Layer 1 — Semtech LoRa PHY Frame (`434.850 MHz`, `SF9`, `BW 125 kHz`, `CR 4/5`):*
+    #v(3pt)
+    #grid(
+      columns: (1.3fr, 1.3fr, 1.5fr, 4.4fr, 1.3fr),
+      gutter: 3pt,
+      align: center,
+      rect(width: 100%, fill: white, stroke: 0.6pt + border-gray, radius: 3pt, inset: 5pt)[
+        *Preamble* \ #text(size: 6.8pt)[`8 Symbols`]
+      ],
+      rect(width: 100%, fill: brand-orange.lighten(85%), stroke: 0.8pt + brand-orange, radius: 3pt, inset: 5pt)[
+        *Sync Word* \ #text(size: 6.8pt)[`0x42` (`2 Sym`)]
+      ],
+      rect(width: 100%, fill: white, stroke: 0.6pt + border-gray, radius: 3pt, inset: 5pt)[
+        *PHY Header* \ #text(size: 6.8pt)[Explicit (`2 B`)]
+      ],
+      rect(width: 100%, fill: rgb("#1e6b52").lighten(88%), stroke: 0.8pt + rgb("#1e6b52"), radius: 3pt, inset: 5pt)[
+        *PHY Payload (FoxMesh Frame)* \ #text(size: 6.8pt)[`11 Bytes` (Checkpoint) / `16+5n Bytes` (Beacon)]
+      ],
+      rect(width: 100%, fill: white, stroke: 0.6pt + border-gray, radius: 3pt, inset: 5pt)[
+        *HW CRC* \ #text(size: 6.8pt)[`16-Bit` (`2 B`)]
+      ]
+    )
+
+    #v(8pt)
+    *Inside the 11-Byte PHY Payload (Layers 2 to 7):*
+    #v(3pt)
+    #grid(
+      columns: (1.5fr, 1.6fr, 1.8fr, 2.5fr, 1.8fr, 1.2fr),
+      gutter: 3pt,
+      align: center,
+      rect(width: 100%, fill: white, stroke: 0.6pt + brand-dark, radius: 3pt, inset: 4pt)[
+        *Byte 0* \ `FrameCtrl` \ #text(size: 6.5pt, fill: brand-orange)[L2/L4 Header]
+      ],
+      rect(width: 100%, fill: white, stroke: 0.6pt + brand-dark, radius: 3pt, inset: 4pt)[
+        *Bytes 1–2* \ `Src SSID` \ #text(size: 6.5pt, fill: brand-orange)[L2 Address]
+      ],
+      rect(width: 100%, fill: white, stroke: 0.6pt + brand-dark, radius: 3pt, inset: 4pt)[
+        *Byte 3* \ `Target (M)` \ #text(size: 6.5pt, fill: rgb("#1e6b52"))[L3 Routing]
+      ],
+      rect(width: 100%, fill: white, stroke: 0.6pt + brand-dark, radius: 3pt, inset: 4pt)[
+        *Bytes 4–7* \ `timestamp_ms` \ #text(size: 6.5pt, fill: luma(90))[L7 ARDF Data]
+      ],
+      rect(width: 100%, fill: white, stroke: 0.6pt + brand-dark, radius: 3pt, inset: 4pt)[
+        *Bytes 8–9* \ `runner_id` \ #text(size: 6.5pt, fill: luma(90))[L7 Athlete ID]
+      ],
+      rect(width: 100%, fill: white, stroke: 0.6pt + brand-dark, radius: 3pt, inset: 4pt)[
+        *Byte 10* \ `HopCount` \ #text(size: 6.5pt, fill: rgb("#1e6b52"))[L3 Trace]
+      ]
+    )
+  ]
+]
+
+#v(6pt)
+
+#table(
+  columns: (1.8fr, 2.5fr, 4.7fr),
+  align: (left, left, left),
+  stroke: 0.5pt + border-gray,
+  fill: (x, y) => if y == 0 { brand-gray } else { none },
+
+  table.header(
+    ..header-cells("OSI Layer", "FoxMesh Sub-Layer", "Responsibilities & Protocol Mechanisms")
+  ),
+
+  [*Layer 1 (Physical)*], [LoRa CSS Radio (`SX126x/127x`)], [
+    Modulates chirp spread spectrum frames at `434.850 MHz` (`SF9`, `125 kHz`). Hardware Sync Word (`0x42`) and 16-bit payload CRC reject foreign traffic before waking the MCU.
+  ],
+  [*Layer 2 (Data Link)*], [TDMA MAC & Framing], [
+    Enforces 5-minute ARDF fox TX-inhibit windows and $"250" "ms"}$ deterministic sub-slots. Prefixes every frame with the 1-byte `Frame Control` header and 2-byte ASCII `SSID`.
+  ],
+  [*Layer 3 (Network)*], [Mesh Routing & Hop Control], [
+    Routes packets toward destination SSIDs (`0..31` in Byte `M`), increments hop counters (`0..7`), drops loops, and discovers active neighbors via Beacon `xRSq` tables.
+  ],
+  [*Layer 4 (Transport)*], [QoS 2 Reliability Engine], [
+    Provides end-to-end delivery guarantees via `Checkpoint ACK` (`0x10`) frames, configurable retransmission timers (default: 4 retries), and tuple-based deduplication.
+  ],
+  [*Layer 7 (Application)*], [ARDF Telemetry & Compliance], [
+    Encodes RFID/NFC control punches (`runner_id`, UTC `timestamp_ms`), battery health, and periodic amateur radio callsign broadcasts (`OE3TKT`).
+  ]
+)
+
+
 == Automatic Stations at ARDF Transmitting Facilities (Foxes)
 
 Each ARDF transmitter node ("Fox") regularly broadcasts its station identifier and telemetry payload over the LoRa mesh channel:
@@ -235,6 +327,107 @@ FoxMesh operates in the *70 cm Amateur Radio Band* at *434.850 MHz* using a dedi
   2. *Call Sign ID:* Every Fox and Checkpoint node must transmit the organizer's call sign periodically via the Beacon frame (Section 2).
 ]
 
+#block(breakable: false, width: 100%)[
+  #text(font: sans-font, size: 9pt, weight: "bold", fill: brand-dark)[
+    SDR Waterfall Spectrogram — FoxMesh LoRa PHY Frame (`434.850 MHz`, `125 kHz BW`, `SF9`)
+  ]
+  #v(4pt)
+  #rect(width: 100%, stroke: 0.5pt + border-gray, fill: brand-gray.lighten(40%), radius: 4pt, inset: 8pt)[
+    #align(center)[
+      #cetz.canvas(length: 1cm, {
+        import cetz.draw: rect, line, content
+
+        // --- Farben ---
+        let bg-dark     = rgb("#11141c")
+        let grid-line   = rgb("#283042")
+        let chirp-pre   = rgb("#00e5ff")
+        let chirp-sync  = rgb("#ff5500")
+        let chirp-sfd   = rgb("#ffd166")
+        let chirp-data  = rgb("#4ade80")
+        let c-teal      = rgb("#1e6b52")
+
+        let w = 7.6
+        let h = 7.2
+
+        // 1. Dunkler SDR-Hintergrund & Frequenzraster
+        rect((0, 0), (w, h), fill: bg-dark, stroke: 0.8pt + brand-dark)
+
+        for i in (1, 2, 3, 4, 5, 6, 7) {
+          let x = i * (w / 8)
+          if i == 4 {
+            line((x, 0), (x, h), stroke: stroke(paint: chirp-sync.transparentize(40%), thickness: 0.6pt, dash: "dashed"))
+          } else {
+            line((x, 0), (x, h), stroke: 0.4pt + grid-line)
+          }
+        }
+
+        // --- Hilfsfunktion: Gebrochener Data-Chirp ---
+        let draw-wrapped-chirp(y0, dy, f0, col) = {
+          let st = stroke(paint: col, thickness: 1.1pt, cap: "round")
+          if f0 <= 0.02 {
+            line((0, y0), (w, y0 + dy), stroke: st)
+          } else {
+            let y-wrap = y0 + dy * (1.0 - f0)
+            line((f0 * w, y0), (w, y-wrap), stroke: st)
+            line((0, y-wrap), (f0 * w, y0 + dy), stroke: st)
+          }
+        }
+
+        // 2. PREAMBLE: 8 Up-Chirps (y: 0.25 .. 1.85)
+        let dy-sym = 0.20
+        let st-pre = stroke(paint: chirp-pre, thickness: 1.15pt, cap: "round")
+        for i in range(0, 8) {
+          let y = 0.25 + i * dy-sym
+          line((0.05, y), (w - 0.05, y + dy-sym), stroke: st-pre)
+        }
+
+        // 3. SYNC WORD 0x42: 2 versetzte Up-Chirps (y: 1.95 .. 2.45)
+        draw-wrapped-chirp(1.95, 0.25, 0.25, chirp-sync)
+        draw-wrapped-chirp(2.20, 0.25, 0.125, chirp-sync)
+
+        // 4. SFD: 2.25 Down-Chirps (y: 2.55 .. 3.15)
+        let st-sfd = stroke(paint: chirp-sfd, thickness: 1.15pt, cap: "round")
+        line((w - 0.05, 2.55), (0.05, 2.80), stroke: st-sfd)
+        line((w - 0.05, 2.80), (0.05, 3.05), stroke: st-sfd)
+        line((w - 0.05, 3.05), (w * 0.75, 3.12), stroke: st-sfd)
+
+        // 5. PHY HEADER & PAYLOAD: SF9 Data Chirps (y: 3.25 .. 6.95)
+        let offsets = (0.18, 0.72, 0.41, 0.85, 0.10, 0.56, 0.33, 0.91, 0.64, 0.22, 0.79, 0.48, 0.14, 0.68, 0.37, 0.82, 0.51, 0.29)
+        for (idx, f0) in offsets.enumerate() {
+          let y = 3.25 + idx * dy-sym
+          draw-wrapped-chirp(y, dy-sym, f0, chirp-data)
+        }
+
+        // 6. Frequenz-Achse (unten)
+        content((0, -0.15), anchor: "north-west", padding: 2pt, text(font: sans-font, size: 6.5pt, fill: brand-dark)[`434.7875 MHz` \ (-62.5 kHz)])
+        content((w / 2, -0.15), anchor: "north", padding: 2pt, text(font: sans-font, size: 6.8pt, weight: "bold", fill: chirp-sync)[`434.8500 MHz` \ (Center)])
+        content((w, -0.15), anchor: "north-east", padding: 2pt, text(font: sans-font, size: 6.5pt, fill: brand-dark)[`434.9125 MHz` \ (+62.5 kHz)])
+
+        // 7. Zeit-Pfeil (links)
+        line((-0.35, 0.2), (-0.35, h - 0.2), mark: (end: ">", fill: brand-dark), stroke: 0.7pt + brand-dark)
+        content((-0.55, h / 2), angle: 90deg, text(font: sans-font, size: 7pt, weight: "bold", fill: brand-dark)[Time ($t$)])
+
+        // 8. Klammern & Beschriftungen (rechts, mit y-Offset gegen Überlappung)
+        let draw-bracket(y1, y2, y-text, col, title, sub) = {
+          let bx = w + 0.15
+          line((bx, y1 + 0.02), (bx + 0.14, y1 + 0.02), (bx + 0.14, y2 - 0.02), (bx, y2 - 0.02), stroke: 0.8pt + col)
+          line((bx + 0.14, (y1 + y2) / 2), (bx + 0.26, y-text), stroke: 0.5pt + col)
+          content((bx + 0.30, y-text), anchor: "west", [
+            #text(font: sans-font, size: 7pt, weight: "bold", fill: col)[#title] \
+            #text(font: sans-font, size: 6.3pt, fill: brand-dark)[#sub]
+          ])
+        }
+
+        draw-bracket(0.25, 1.85, 0.95, c-teal, "1. Preamble", "8 Up-Chirps (32.8 ms)")
+        draw-bracket(1.95, 2.45, 2.05, chirp-sync, "2. Sync Word 0x42", "2 Offset Chirps (8.2 ms)")
+        draw-bracket(2.55, 3.12, 3.05, rgb("#b45309"), "3. SFD Delimiter", "2.25 Down-Chirps (9.2 ms)")
+        draw-bracket(3.25, 6.85, 5.05, c-teal, "4. Header & Payload", "23 SF9 Data Chirps (94.2 ms)")
+      })
+    ]
+  ]
+]
+
+
 === Sync Word Isolation Comparison
 
 #table(
@@ -272,9 +465,12 @@ Calculated using the Semtech SX126x/SX127x symbol timing model (`BW = 125 kHz`, 
   [`SF10` / `125 kHz` / `4:5`], [`288.8 ms`], [`329.7 ms`], [`493.6 ms`], [Deep valley / alpine long-distance relay],
 )
 
-// ============================================================================
+- *LoRa Symbol Timing ($T_"sym"$):* One LoRa chirp symbol encodes $"SF"$ raw bits ($9" bits"$ at default `SF9`, or $7.2" net payload bits"$ after `CR 4/5` forward error correction) over a symbol duration of $T_"sym" = 2^"SF" / "BW" = 4.096" ms"$ (`SF9` / `125 kHz`).
+- *Checkpoint Symbol Budget:* An 11-byte Checkpoint frame requires $12.25$ preamble/sync symbols ($50.2" ms"$) plus $23$ encoded header/payload/CRC symbols ($94.2" ms"$), totaling $35.25" symbols"$ ($144.4" ms"$).
+
+//============================================================================
 // SECTION 2: FRAME HEADER & BEACON SPECIFICATION
-// ============================================================================
+//============================================================================
 = Common Frame Header & Beacon Specification
 
 Rather than relying on legacy APRS ASCII Data Type Identifiers (DTIs), every FoxMesh frame starts with a unified *1-byte binary `Frame Control` header (`Byte 0`)*. This provides native protocol versioning, explicit packet type dispatch, and priority flags while preserving 4-byte word alignment for subsequent 32-bit fields.
@@ -487,7 +683,7 @@ $ t_"cycle" = floor("timestamp_ms" / 1000) mod 300 quad ["seconds"] $
 
 - *TX Inhibit Rule (Fox Nodes):* A node assigned to Fox $k in {1..5}$ is strictly prohibited from transmitting LoRa frames during its active $60 "s"$ ARDF key-down window:
   $ 60(k - 1) <= t_"cycle" < 60k $
-- *Beacon Window:* Each fox transmits its periodic *Beacon frame* during the first $10 "seconds"$ of the minute immediately _following_ its ARDF transmission window (when its PA is idle and battery voltage has stabilized).
+- *Beacon Window:* Each fox transmits its periodic *Beacon frame* during the first $5 "seconds"$ of the minute immediately _following_ its ARDF transmission window (when its PA is idle and battery voltage has stabilized, after $3 "s"$).
 
 === 5-Minute Superframe Schedule (Foxes 1–5 + Finish/Start)
 
@@ -502,23 +698,23 @@ $ t_"cycle" = floor("timestamp_ms" / 1000) mod 300 quad ["seconds"] $
   ),
 
   [`000–059 s` \ (Minute 1)], [*Fox 1* (`MOE`)], [Fox 1], [
-    *Fox 5* broadcasts Beacon (`000–004 s`). \
+    *Fox 5* broadcasts Beacon (`003–004 s`). \
     Checkpoints 2–5 & Finish exchange punches/ACKs.
   ],
   [`060–119 s` \ (Minute 2)], [*Fox 2* (`MOI`)], [Fox 2], [
-    *Fox 1* broadcasts Beacon (`060–064 s`). \
+    *Fox 1* broadcasts Beacon (`063–064 s`). \
     Checkpoints 1, 3–5 & Finish exchange punches/ACKs.
   ],
   [`120–179 s` \ (Minute 3)], [*Fox 3* (`MOS`)], [Fox 3], [
-    *Fox 2* broadcasts Beacon (`120–124 s`). \
+    *Fox 2* broadcasts Beacon (`123–124 s`). \
     Checkpoints 1–2, 4–5 & Finish exchange punches/ACKs.
   ],
   [`180–239 s` \ (Minute 4)], [*Fox 4* (`MOH`)], [Fox 4], [
-    *Fox 3* broadcasts Beacon (`180–184 s`). \
+    *Fox 3* broadcasts Beacon (`183–184 s`). \
     Checkpoints 1–3, 5 & Finish exchange punches/ACKs.
   ],
   [`240–299 s` \ (Minute 5)], [*Fox 5* (`MO5`)], [Fox 5], [
-    *Fox 4* broadcasts Beacon (`240–244 s`). \
+    *Fox 4* broadcasts Beacon (`243–244 s`). \
     Checkpoints 1–4 & Finish exchange punches/ACKs.
   ]
 )
@@ -542,7 +738,7 @@ $ S = ("SSID"_"num" + t_"sec") mod 4 $
 === Visual TDMA Timing & QoS 2 State Machine
 
 #block(breakable: false, width: 100%)[
-  #text(font: sans-font, size: 9pt, weight: "bold", fill: brand-dark)[1. 5-Minute ARDF Superframe & 1-Second Sub-Slot Zoom]
+  #text(font: sans-font, size: 9pt, weight: "bold", fill: brand-dark)[A) 5-Minute ARDF Superframe & 1-Second Sub-Slot Zoom]
   #v(4pt)
   #rect(width: 100%, stroke: 0.5pt + border-gray, fill: brand-gray.lighten(40%), radius: 4pt, inset: 10pt)[
     #set text(font: sans-font, size: 7.5pt)
@@ -555,14 +751,14 @@ $ S = ("SSID"_"num" + t_"sec") mod 4 $
         let start = (i - 1) * 60
         let end = i * 60 - 1
         rect(width: 100%, fill: white, stroke: 0.6pt + border-gray, radius: 3pt, inset: 5pt)[
-          *Fox #i* (`#start–#end s`) \
-          #text(fill: brand-orange, weight: "bold")[TX Inhibit (60 s)] \
-          #text(fill: rgb("#1e6b52"))[Next min +0..4 s: Beacon]
+          *Fox #i* (#start–#end)#h(0.14em)s\
+          #text(fill: brand-orange, weight: "bold")[TX Inhibit (60#h(0.14em)s)] \
+          #text(fill: rgb("#1e6b52"))[Next min +3..4#h(0.14em)s: Beacon]
         ]
       })
     )
     #v(8pt)
-    *1-Second TDMA Frame (4 × 250 ms Deterministic Sub-Slots):*
+    *1-Second TDMA Frame (4 × 250#h(0.14em)ms Deterministic Sub-Slots):*
     #v(3pt)
     #grid(
       columns: (1fr, 1fr, 1fr, 1fr),
@@ -571,7 +767,7 @@ $ S = ("SSID"_"num" + t_"sec") mod 4 $
         let t0 = s * 250
         let t1 = (s + 1) * 250
         rect(width: 100%, fill: white, stroke: 0.6pt + brand-dark, radius: 3pt, inset: 5pt)[
-          *Sub-Slot #s* (`#t0–#t1 ms`) \
+          *Sub-Slot #s* (#t0–#t1)#h(0.14em)ms\
           #box(width: 58%, height: 7pt, fill: brand-orange, radius: 1pt)
           #box(width: 38%, height: 7pt, fill: border-gray, radius: 1pt) \
           #text(size: 6.8pt)[`144.4 ms` ToA | `105.6 ms` Guard]
@@ -584,7 +780,7 @@ $ S = ("SSID"_"num" + t_"sec") mod 4 $
 #v(8pt)
 
 #block(breakable: false, width: 100%)[
-  #text(font: sans-font, size: 9pt, weight: "bold", fill: brand-dark)[2. Checkpoint QoS 2 Transmission State Machine]
+  #text(font: sans-font, size: 9pt, weight: "bold", fill: brand-dark)[B) Checkpoint QoS 2 Transmission State Machine]
   #v(4pt)
   #rect(width: 100%, stroke: 0.5pt + border-gray, fill: brand-gray.lighten(40%), radius: 4pt, inset: 10pt)[
     #set text(font: sans-font, size: 7.5pt, weight: "bold")
@@ -778,8 +974,8 @@ TxScheduleState evaluateTdmaSlot(int32_t utc_ms, uint8_t fox_index, uint8_t nume
     // 3. Dedicated Beacon window: first 5s immediately after this fox's TX minute
     bool beacon_window = false;
     if (fox_index >= 1 && fox_index <= 5) {
-        uint32_t beacon_start = (fox_index * ARDF_FOX_WINDOW_S) % ARDF_CLASSIC_CYCLE_S;
-        beacon_window = (cycle_sec >= beacon_start) && (cycle_sec < beacon_start + 5);
+        uint32_t beacon_start = ((fox_index * ARDF_FOX_WINDOW_S) + 3) % ARDF_CLASSIC_CYCLE_S;
+        beacon_window = (cycle_sec >= beacon_start) && (cycle_sec < beacon_start + 2);
     }
 
     return {in_slot_window, in_slot_window && beacon_window};
@@ -825,3 +1021,67 @@ void processIncomingLoRa(const uint8_t *rxBuffer, size_t packetLength) {
     }
 }
 ```
+
+// ============================================================================
+// APPENDIX: LIST OF ABBREVIATIONS
+// ============================================================================
+#pagebreak()
+#set heading(numbering: none)
+#show table: set block(breakable: true)
+
+= Appendix A: List of Abbreviations
+
+#table(
+  columns: (1.5fr, 3fr, 4.5fr),
+  align: (left, left, left),
+  stroke: 0.5pt + border-gray,
+  fill: (x, y) => if y == 0 { brand-gray } else { none },
+
+  table.header(
+    ..header-cells("Acronym", "Full Term", "Description & FoxMesh Context")
+  ),
+
+  [*ACK*], [Acknowledgment], [Confirmation frame (`0x10`) sent by destination node upon receiving a checkpoint punch.],
+  [*AFV*], [Amateurfunkverordnung], [Austrian Amateur Radio Ordinance; federal regulation governing call sign ID and unencrypted transmission rules.],
+  [*APRS*], [Automatic Packet Reporting System], [Amateur radio digital communications protocol (e.g., LoRa-APRS on `433.775 MHz`).],
+  [*ARDF*], [Amateur Radio Direction Finding], [Competitive radio orienteering sport ("Foxhunting").],
+  [*ASCII*], [American Standard Code for Information Interchange], [Character encoding used for call signs and station SSIDs.],
+  [*BW*], [Bandwidth], [LoRa channel width (default: `125 kHz`).],
+  [*CAD*], [Channel Activity Detection], [LoRa transceiver feature used for listen-before-talk collision avoidance.],
+  [*CET / CEST*], [Central European (Summer) Time], [Local time zones (`UTC+1 h` / `UTC+2 h`).],
+  [*CR*], [Coding Rate], [Forward error correction ratio in LoRa modulation (default: `4/5`, optional: `4/7`).],
+  [*CRC*], [Cyclic Redundancy Check], [Hardware 16-bit payload checksum to detect transmission errors.],
+  [*CSMA*], [Carrier Sense Multiple Access], [Media access control protocol sensing channel activity before transmission.],
+  [*CSS*], [Chirp Spread Spectrum], [LoRa physical-layer modulation technique encoding bits via wideband frequency chirps.],
+  [*DTI*], [Data Type Identifier], [Legacy APRS ASCII packet type prefix replaced by FoxMesh's 1-byte `Frame Control`.],
+  [*ERP*], [Effective Radiated Power], [Total directional radio frequency power radiated by an antenna.],
+  [*ESP-IDF*], [Espressif IoT Development Framework], [Official software development framework for ESP32 microcontrollers.],
+  [*GPS*], [Global Positioning System], [Satellite navigation system used as an optional UTC clock discipline source.],
+  [*IARU*], [International Amateur Radio Union], [Governing body defining Region 1 band plans and the 5-minute ARDF fox cycle.],
+  [*IP*], [Internet Protocol], [Network-layer addressing protocol omitted in FoxMesh to avoid packet header overhead.],
+  [*ISM / SRD*], [Industrial, Scientific & Medical / Short Range Devices], [License-exempt frequency segment (`433.050–434.790 MHz`) adjacent to FoxMesh.],
+  [*LE*], [Little-Endian], [Byte-ordering format storing the least significant byte at the lowest memory address.],
+  [*LoRa*], [Long Range], [Chirp spread spectrum radio modulation technique for low-power, long-range links.],
+  [*LoRaWAN*], [Long Range Wide Area Network], [Standardized LPWAN protocol (isolated via Sync Word `0x34`).],
+  [*LPWAN*], [Low-Power Wide-Area Network], [Wireless telecommunication wide area network (e.g., TTN, Helium).],
+  [*MAC*], [Medium Access Control], [Layer 2 sub-layer governing TDMA sub-slotting and 5-minute ARDF TX-inhibit windows.],
+  [*MCU*], [Microcontroller Unit], [Embedded processor executing node firmware (ESP32 Xtensa / RISC-V).],
+  [*NFC / RFID*], [Near Field Communication / Radio-Frequency Identification], [Contactless athlete punching technology used at ARDF control points.],
+  [*OSI*], [Open Systems Interconnection], [7-layer conceptual networking model used to structure FoxMesh's embedded protocol stack.],
+  [*ÖVSV*], [Österreichischer Versuchssenderverband], [Austrian Amateur Radio Society; national IARU member organization.],
+  [*PA*], [Power Amplifier], [RF output amplifier stage of the 80m/2m ARDF transmitter.],
+  [*PHY*], [Physical Layer], [Layer 1 of the OSI model handling raw LoRa radio transmission and sync word filtering.],
+  [*QoS*], [Quality of Service], [Delivery guarantee level (`QoS 2` ensures deterministic, deduplicated checkpoint delivery).],
+  [*RF*], [Radio Frequency], [Electromagnetic wave frequencies used for wireless communication and direction finding.],
+  [*RSSI*], [Received Signal Strength Indicator], [Measured power level of a received LoRa packet in `dBm`.],
+  [*RX / TX*], [Receive / Transmit], [Radio transceiver reception and transmission states.],
+  [*SF*], [Spreading Factor], [LoRa chirp spreading parameter balancing range and airtime (default: `SF9`).],
+  [*SNR*], [Signal-to-Noise Ratio], [Ratio of desired signal power to background noise in `dB`.],
+  [*SSID*], [Secondary Station Identifier], [Two-character node sub-address (e.g., `"03"` or `"S6"`).],
+  [*TDMA*], [Time Division Multiple Access], [Deterministic time-slot scheduling (`4 × 250 ms` sub-slots per second).],
+  [*ToA*], [Time-on-Air], [Total duration a LoRa packet occupies the radio channel (in `ms`).],
+  [*TTN*], [The Things Network], [Global collaborative LoRaWAN network.],
+  [*UDP*], [User Datagram Protocol], [Lightweight connectionless transport protocol; replaced by FoxMesh's native `QoS 2` framing.],
+  [*UID*], [Unique Identifier], [Hardware serial number of an athlete's RFID/NFC tag.],
+  [*UTC*], [Coordinated Universal Time], [Primary time standard used for all FoxMesh timestamps and competition logs.]
+)
