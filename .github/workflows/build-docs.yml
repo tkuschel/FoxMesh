@@ -31,11 +31,16 @@ jobs:
           typst compile foxmesh_en_v1_draft.typ foxmesh_en_v1_draft.pdf
           typst compile foxmesh_de_v1_draft.typ foxmesh_de_v1_draft.pdf
 
-      - name: Upload PDF Artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload English PDF
+        uses: actions/upload-artifact@v7
         with:
-          name: foxmesh-documentation-pdfs
-          path: |
-            docs/foxmesh_en_v1_draft.pdf
-            docs/foxmesh_de_v1_draft.pdf
+          path: docs/foxmesh_en_v1_draft.pdf
+          archive: false
+          retention-days: 30
+
+      - name: Upload German PDF
+        uses: actions/upload-artifact@v7
+        with:
+          path: docs/foxmesh_de_v1_draft.pdf
+          archive: false
           retention-days: 30
