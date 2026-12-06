@@ -1,0 +1,41 @@
+name: Build Typst Documentation
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/build-docs.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'docs/**'
+  workflow_dispatch: # Ermöglicht manuelles Starten über den "Actions"-Tab
+
+jobs:
+  build-pdf:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Typst
+        uses: typst-community/setup-typst@v3
+        with:
+          typst-version: latest
+
+      - name: Compile Typst Documents
+        working-directory: ./docs
+        run: |
+          typst compile foxmesh_en_v1_draft.typ foxmesh_en_v1_draft.pdf
+          typst compile foxmesh_de_v1_draft.typ foxmesh_de_v1_draft.pdf
+
+      - name: Upload PDF Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: foxmesh-documentation-pdfs
+          path: |
+            docs/foxmesh_en_v1_draft.pdf
+            docs/foxmesh_de_v1_draft.pdf
+          retention-days: 30
