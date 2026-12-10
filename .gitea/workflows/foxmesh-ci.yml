@@ -279,3 +279,11 @@ jobs:
           name: FoxMesh-${{ env.GIT_BRANCH }}-${{ env.CURRENT_DATE }}-${{ env.GIT_HASH }}
           path: deploy_package/
           retention-days: 10 # Artifacts will be automatically deleted after 10 days
+
+      # 10. Clean up PlatformIO download cache and unused packages on the host runner
+      - name: Clean up PlatformIO cache and unused packages
+        if: always()
+        run: |
+          pio system prune --force
+          rm -rf ~/.platformio/.cache/*
+
