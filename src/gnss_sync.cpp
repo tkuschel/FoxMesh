@@ -1,5 +1,5 @@
 /**
- * @file gnss_sync.hpp
+ * @file gnss_sync.cpp
  * @brief High-precision GNSS time synchronization utilizing UART and hardware PPS signaling.
  * @author OM Tom (OE3TKT)
  *
@@ -22,12 +22,9 @@
 #include "esp_netif.h"
 #include "esp_sntp.h"
 #include "esp_netif_sntp.h"
-#include "esp_flash.h"
-#include "stdint.h"
+#include <cstdint>
 
-static const char *TAG = "GNSS";
-
-volatile int64_t g_last_pps_us = 0;
+[[maybe_unused]] static const char *TAG = "GNSS";
 
 // Hardware Interrupt service routine ISR for the PPS signal (requires C linkage b/c C from C++)
 extern "C" void IRAM_ATTR pps_isr_handler(void *arg) {

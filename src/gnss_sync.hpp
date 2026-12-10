@@ -62,7 +62,7 @@ private:
     // Static member variable to store the exact hardware timestamp of the last PPS pulse.
     // 'inline' allows initialization directly inside the header (C++17 and newer).
     // 'volatile' ensures the compiler doesn't optimize away reads/writes from the ISR.
-    static inline volatile uint64_t m_last_pps_us = 0;
+    static inline volatile int64_t m_last_pps_us = 0;
 
     // FreeRTOS task handler (must be static in C++)
     static void uartEventTask(void *pvParameters);
